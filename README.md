@@ -13,6 +13,15 @@ python3 -m http.server 8000
 
 Then open http://localhost:8000. Serve it over HTTP rather than opening the file directly, because OpenStreetMap's tile servers reject requests without a referrer.
 
+## Install on your phone or computer
+
+Tap **Add to Home Screen** at the top of the app.
+
+- **Chrome and Edge** (Android, Windows, macOS, ChromeOS) show their install prompt.
+- **iPhone, iPad, Safari on Mac and Firefox on Android** show step-by-step instructions instead, because those browsers don't let a page open the install prompt itself.
+
+The installed app opens full screen from its own icon. If you lose signal, it still opens and asks you to reconnect before searching. Station data is never cached by the service worker; it is always fetched live.
+
 ## How it works
 
 1. **Places**: Nominatim (OpenStreetMap) looks up addresses in the U.S. and Canada. You can also type `lat, lon` or use **My location**.
@@ -34,3 +43,4 @@ NREL is now the National Laboratory of the Rockies, and the API moved from `deve
 
 - `index.html`: the user interface (Leaflet map, strip map, station list)
 - `e85-core.js`: geometry and gap analysis, with no network or DOM code, so it can be unit-tested in Node
+- `manifest.webmanifest`, `sw.js`, `icons/`: what makes the app installable, plus its offline app shell

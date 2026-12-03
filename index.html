@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>E85 Route Finder</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#00613a">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="E85 Finder">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
@@ -17,11 +25,21 @@
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1512);--ink:light-dark(#101a14,#e9f0ec);--mute:light-dark(#55625a,#9fb0a6);--line:light-dark(#d7ded9,#2a3530);--panel:light-dark(#f3f6f4,#16201b);--sign:#00613a;--sign-ink:#ffffff;--yellow:#ffd21f;--yellow-ink:#1a1500;--red:light-dark(#c8102e,#ff5a6e);--grey:light-dark(#8a958f,#6c7a72)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
 .band{padding-block:clamp(20px,3vw,36px);padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
 .wrap{max-width:1320px;margin:0 auto}
-header.band{background:var(--sign);color:var(--sign-ink);border-bottom:6px solid var(--yellow)}
+header.band{background:var(--sign);color:var(--sign-ink);border-bottom:6px solid var(--yellow);padding-top:calc(env(safe-area-inset-top,0px) + clamp(20px,3vw,36px))}
+.top{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;margin-bottom:4px}
+.top h1{margin:0}
+.install{display:inline-flex;gap:8px;align-items:center;white-space:nowrap}
+.install svg{width:18px;height:18px;flex:none}
+.help{background:#fff;color:#101a14;border-radius:10px;padding:14px 16px;margin:12px 0 16px;max-width:640px;font-size:15px;position:relative}
+.help h2{font-size:18px;margin:0 32px 6px 0}
+.help ol{margin:6px 0;padding-left:22px}
+.help p{margin:6px 0 0;color:#55625a}
+.help .x{position:absolute;top:6px;right:6px;min-height:36px;padding:0 10px;background:transparent;color:#101a14;font-size:22px;line-height:1}
 h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;font-weight:800;margin:0 0 4px}
 h1 b{display:inline-block;background:var(--yellow);color:var(--yellow-ink);padding:0 .18em;border-radius:6px;margin-right:.12em}
 .sub{margin:0 0 18px;opacity:.88;max-width:62ch}
@@ -89,7 +107,16 @@ footer p{max-width:80ch;margin:.4em 0}
 <body>
 <header class="band">
  <div class="wrap">
-  <h1><b>E85</b> Route Finder</h1>
+  <div class="top">
+   <h1><b>E85</b> Route Finder</h1>
+   <button type="button" class="ghost install" id="install" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M12 7v7m-3-3 3 3 3-3"/></svg>Add to Home Screen</button>
+  </div>
+  <div class="help" id="installhelp" role="dialog" aria-labelledby="installtitle" hidden>
+   <button type="button" class="x" id="installclose" aria-label="Close">&times;</button>
+   <h2 id="installtitle">Add E85 Route Finder to your Home Screen</h2>
+   <ol id="installsteps"></ol>
+   <p>It then opens full screen from its own icon. If you use a personal API key, enter it once more in the installed app.</p>
+  </div>
   <p class="sub">Every public E85 pump along your drive, from the U.S. Department of Energy station database, measured against your actual road route.</p>
   <form id="f" autocomplete="on">
    <div class="field"><label for="from">From</label><input id="from" required placeholder="City, address or lat, lon"><button type="button" class="loc" id="here" title="Use my current location">My location</button></div>
@@ -213,7 +240,7 @@ async function search(){
     markDuplicates(stations);
     state={places,line,cum:E85.cumulative(line),totalMi,hours:rt.duration/3600,corridor,stations,range:+$('range').value||0};
     selId=null; render(); status('');
-  }catch(e){ status(e.message||String(e),true); }
+  }catch(e){ status(navigator.onLine===false?'You are offline. Connect to the internet to search for E85 stations.':(e.message||String(e)),true); }
   finally{ btn.disabled=false; }
 }
 function markDuplicates(list){
@@ -330,6 +357,31 @@ $('here').addEventListener('click',()=>{
 });
 initMap();
 search();
+
+/* ---------- Add to Home Screen ---------- */
+let installPrompt=null;
+const ua=navigator.userAgent;
+const isIOS=/iPhone|iPad|iPod/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const isAndroid=/Android/.test(ua);
+const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+function installSteps(){
+  if(isIOS) return ['Tap the <b>Share</b> button (the square with an arrow) in the toolbar.','Scroll down and tap <b>Add to Home Screen</b>.','Tap <b>Add</b>.'];
+  if(isAndroid) return ['Open the browser menu (<b>&#8942;</b>).','Tap <b>Add to Home screen</b> or <b>Install app</b>.','Tap <b>Install</b> or <b>Add</b> to confirm.'];
+  if(/Safari/.test(ua)&&!/Chrome|Chromium|Edg/.test(ua)) return ['In the menu bar, choose <b>File</b> then <b>Add to Dock</b>.','Click <b>Add</b>.'];
+  if(/Firefox/.test(ua)) return ['Firefox on computers cannot install web apps. Open this page in Chrome, Edge or Safari, or on your phone, to install it.'];
+  return ['Click the install icon at the right end of the address bar, or open the browser menu and choose <b>Install E85 Route Finder</b>.','Click <b>Install</b>.'];
+}
+function showInstallHelp(){ $('installsteps').innerHTML=installSteps().map(s=>'<li>'+s+'</li>').join(''); $('installhelp').hidden=false; $('installclose').focus(); }
+if(!standalone()) $('install').hidden=false;
+addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); installPrompt=e; if(!standalone()) $('install').hidden=false; });
+addEventListener('appinstalled',()=>{ installPrompt=null; $('install').hidden=true; $('installhelp').hidden=true; status('Installed. Open E85 Route Finder from your Home Screen or app list.'); });
+$('install').addEventListener('click',async()=>{
+  if(installPrompt){ const p=installPrompt; installPrompt=null; p.prompt(); const r=await p.userChoice.catch(()=>null); if(r&&r.outcome==='accepted') $('install').hidden=true; return; }
+  showInstallHelp();
+});
+$('installclose').addEventListener('click',()=>{ $('installhelp').hidden=true; $('install').focus(); });
+addEventListener('keydown',e=>{ if(e.key==='Escape'&&!$('installhelp').hidden){ $('installhelp').hidden=true; $('install').focus(); } });
+if('serviceWorker' in navigator&&location.protocol!=='file:') navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
 </body>
