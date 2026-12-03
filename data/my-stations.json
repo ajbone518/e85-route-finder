@@ -1,0 +1,20 @@
+{
+  "about": "E85 stations you have confirmed yourself but that the DOE database and RaceTrac's site don't list. The app shows them as 'Confirmed by you' and counts them in gap checks. Add an entry per station; lat/lon are required.",
+  "stations": [
+    {
+      "id": "me-racetrac-2517",
+      "name": "RaceTrac #2517",
+      "addr": "606 Fieldstown Rd",
+      "city": "Gardendale",
+      "st": "AL",
+      "zip": "35071",
+      "lat": 33.652758,
+      "lon": -86.823262,
+      "phone": "(404) 829-6411",
+      "hours": "24 hours daily",
+      "url": "https://www.racetrac.com/locations/alabama/gardendale/fieldstown",
+      "evidence": "Google Maps photo reviews show E85 pumps",
+      "added": "2026-12-03"
+    }
+  ]
+}

@@ -33,6 +33,10 @@ The installed app opens full screen from its own icon. If you lose signal, it st
 
 5. **RaceTrac**: RaceTrac's own store locator lists E85 at about 400 of its roughly 860 RaceTrac and RaceWay stores. About 165 of those aren't in the DOE database, so the app adds them, with RaceTrac's posted E85 price. A DOE listing that is a RaceTrac store is matched to RaceTrac's entry by store number (or within 500 m) instead of being shown twice. It is flagged when RaceTrac's site doesn't list E85 there, when the store isn't on RaceTrac's current list, or when the two sources put it more than half a mile apart. Untick **Add RaceTrac stores that list E85** to use DOE data only.
 
+   Every other RaceTrac and RaceWay near the route is shown too, in grey and tagged **Unconfirmed**, because RaceTrac's site doesn't list E85 there. Unconfirmed stores are left out of the gap check. Untick **Show other RaceTracs as unconfirmed** to hide them.
+6. **Your confirmed stations**: `data/my-stations.json` holds stations you've confirmed yourself, such as RaceTrac #2517 in Gardendale (E85 pumps visible in Google Maps photo reviews, though RaceTrac's site doesn't list E85). They show as **Confirmed by you** and count in the gap check. To add one, copy an entry and change the name, address, `lat`/`lon` and note.
+7. **Nearby stations**: the app always looks 10 miles out. Stations past your detour limit are listed under **Also within 10 mi of your route**, with a button that widens the limit without a new search. Detour limits go up to 15 miles.
+
 Listings are flagged when they were last confirmed more than a year ago, are unverified, are planned or temporarily closed, or are likely duplicates (two listings within 60 m).
 
 ## RaceTrac data refresh

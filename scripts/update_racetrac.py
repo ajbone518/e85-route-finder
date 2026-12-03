@@ -46,14 +46,14 @@ def compact(s):
         "n": s["StoreNumber"], "b": s.get("Brand") or "RaceTrac",
         "lat": round(s["StoreLatitude"], 6), "lon": round(s["StoreLongitude"], 6), "e85": e85,
     }
-    if e85:   # full details only where the app shows the store
-        out.update({
-            "addr": (s.get("StoreAddress1") or "").strip(), "city": (s.get("StoreCity") or "").strip(),
-            "st": STATES.get(s.get("StoreState"), s.get("StoreState")), "zip": (s.get("StoreZipCode") or "").strip(),
-            "phone": phone if len(re.sub(r"\D", "", phone)) >= 10 else None,
-            "h24": bool(s.get("Is24Hours")), "url": "https://www.racetrac.com" + s["StoreUrl"] if s.get("StoreUrl") else None,
-            "price": prices.get("E85 Gas"),
-        })
+    out.update({   # the app shows every store; ones without E85 are marked unconfirmed
+        "addr": (s.get("StoreAddress1") or "").strip(), "city": (s.get("StoreCity") or "").strip(),
+        "st": STATES.get(s.get("StoreState"), s.get("StoreState")), "zip": (s.get("StoreZipCode") or "").strip(),
+        "phone": phone if len(re.sub(r"\D", "", phone)) >= 10 else None,
+        "h24": bool(s.get("Is24Hours")), "url": "https://www.racetrac.com" + s["StoreUrl"] if s.get("StoreUrl") else None,
+    })
+    if e85:
+        out["price"] = prices.get("E85 Gas")
     return out
 
 
