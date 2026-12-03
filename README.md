@@ -31,7 +31,19 @@ The installed app opens full screen from its own icon. If you lose signal, it st
    - Each station is then measured again against the **full** route geometry. Off-route distance and route mile are exact, and anything outside your chosen detour is dropped.
 4. **Gaps**: driving distance between open stations, detours included, compared with your range.
 
+5. **RaceTrac**: RaceTrac's own store locator lists E85 at about 400 of its roughly 860 RaceTrac and RaceWay stores. About 165 of those aren't in the DOE database, so the app adds them, with RaceTrac's posted E85 price. A DOE listing that is a RaceTrac store is matched to RaceTrac's entry by store number (or within 500 m) instead of being shown twice. It is flagged when RaceTrac's site doesn't list E85 there, when the store isn't on RaceTrac's current list, or when the two sources put it more than half a mile apart. Untick **Add RaceTrac stores that list E85** to use DOE data only.
+
 Listings are flagged when they were last confirmed more than a year ago, are unverified, are planned or temporarily closed, or are likely duplicates (two listings within 60 m).
+
+## RaceTrac data refresh
+
+RaceTrac's site doesn't let other websites read its store list from the browser, so `scripts/update_racetrac.py` saves a compact copy to `data/racetrac.json`. The **Refresh RaceTrac E85 list** GitHub Action runs it daily at 09:17 UTC, commits the file if it changed, and rebuilds the site. You can also start it from the Actions tab, or run it locally:
+
+```bash
+python3 scripts/update_racetrac.py data/racetrac.json
+```
+
+The script won't overwrite the file if it finds fewer than 500 stores or 150 with E85, so a change to RaceTrac's site can't wipe the list. Prices are as of the last refresh.
 
 ## API key
 
@@ -43,4 +55,5 @@ NREL is now the National Laboratory of the Rockies, and the API moved from `deve
 
 - `index.html`: the user interface (Leaflet map, strip map, station list)
 - `e85-core.js`: geometry and gap analysis, with no network or DOM code, so it can be unit-tested in Node
+- `data/racetrac.json`, `scripts/update_racetrac.py`, `.github/workflows/racetrac.yml`: RaceTrac's E85 store list and its daily refresh
 - `manifest.webmanifest`, `sw.js`, `icons/`: what makes the app installable, plus its offline app shell

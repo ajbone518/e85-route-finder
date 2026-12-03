@@ -117,7 +117,7 @@ footer p{max-width:80ch;margin:.4em 0}
    <ol id="installsteps"></ol>
    <p>It then opens full screen from its own icon. If you use a personal API key, enter it once more in the installed app.</p>
   </div>
-  <p class="sub">Every public E85 pump along your drive, from the U.S. Department of Energy station database, measured against your actual road route.</p>
+  <p class="sub">Every public E85 pump along your drive, from the U.S. Department of Energy station database and RaceTrac's own store list, measured against your actual road route.</p>
   <form id="f" autocomplete="on">
    <div class="field"><label for="from">From</label><input id="from" required placeholder="City, address or lat, lon"><button type="button" class="loc" id="here" title="Use my current location">My location</button></div>
    <div><label for="via">Via (optional)</label><input id="via" placeholder="Stop along the way"></div>
@@ -127,6 +127,7 @@ footer p{max-width:80ch;margin:.4em 0}
     <div><label for="corr">Max detour off route</label><select id="corr"><option value="0.5">0.5 mi</option><option value="1">1 mi</option><option value="2" selected>2 mi</option><option value="3">3 mi</option><option value="5">5 mi</option></select></div>
     <div><label for="range">Range on E85 (mi)</label><input id="range" type="number" min="0" step="10" value="250" inputmode="numeric"></div>
     <label class="chk"><input type="checkbox" id="planned"> Also show planned and temporarily closed stations</label>
+    <label class="chk"><input type="checkbox" id="rtx" checked> Add RaceTrac stores that list E85</label>
    </div>
   </form>
   <details class="cfg"><summary>API key and data source</summary>
@@ -157,7 +158,7 @@ footer p{max-width:80ch;margin:.4em 0}
 </main>
 
 <footer class="band"><div class="wrap">
- <p>Station data: Alternative Fuels Data Center, U.S. Department of Energy (via the National Laboratory of the Rockies, formerly NREL), updated daily and checked by phone on a regular cycle. Routing: OSRM on OpenStreetMap data. Places: Nominatim. Map tiles: OpenStreetMap contributors.</p>
+ <p>Station data: Alternative Fuels Data Center, U.S. Department of Energy (via the National Laboratory of the Rockies, formerly NREL), updated daily and checked by phone on a regular cycle. RaceTrac and RaceWay stores: RaceTrac's public store locator, copied daily, including its posted E85 price (prices can change during the day). Routing: OSRM on OpenStreetMap data. Places: Nominatim. Map tiles: OpenStreetMap contributors.</p>
  <p>Detour figures are the straight-line distance from the station to the nearest point of your route; actual road distance to reach it can be longer. Stations confirmed more than a year ago are flagged. Pumps can be out of service, so call ahead on tight stretches.</p>
 </div></footer>
 
@@ -179,26 +180,45 @@ function status(msg, err){ const s=$('status'); s.textContent=msg||''; s.classNa
 const FIELDS=['from','via','to','corr','range','key','host'];
 FIELDS.forEach(id=>{const v=store.get('e85:'+id); if(v!==null) $(id).value=v;});
 if(store.get('e85:planned')==='1') $('planned').checked=true;
+if(store.get('e85:rtx')==='0') $('rtx').checked=false;
 if(!$('from').value && !$('to').value){ $('from').value='Des Moines, IA'; $('to').value='Chicago, IL'; }
 if(!$('host').value.trim() || /nrel\.gov/.test($('host').value)) $('host').value='developer.nlr.gov';
-function saveInputs(){ FIELDS.forEach(id=>store.set('e85:'+id,$(id).value)); store.set('e85:planned',$('planned').checked?'1':'0'); }
+function saveInputs(){ FIELDS.forEach(id=>store.set('e85:'+id,$(id).value)); store.set('e85:planned',$('planned').checked?'1':'0'); store.set('e85:rtx',$('rtx').checked?'1':'0'); }
 
 /* ---------- network ---------- */
 let lastGeocode=0;
-async function geocode(text){
-  const ll=E85.parseLatLon(text); if(ll) return {pt:ll,name:text.trim()};
+// fetch() that names the service when the network request itself fails
+async function reach(url, opts, what){
+  try{ return await fetch(url, opts); }
+  catch(e){ throw new Error(navigator.onLine===false?'You are offline. Connect to the internet to search for E85 stations.':'Could not reach the '+what+' service. Check your connection and try again in a minute.'); }
+}
+async function geocodeNominatim(text){
   const wait=1100-(Date.now()-lastGeocode); if(wait>0) await sleep(wait);   // Nominatim: max 1 request/second
   lastGeocode=Date.now();
-  const u='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=us,ca&q='+encodeURIComponent(text);
-  const r=await fetch(u,{headers:{'Accept-Language':'en'}});
-  if(!r.ok) throw new Error('Place lookup failed ('+r.status+').');
+  const r=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=us,ca&q='+encodeURIComponent(text),{headers:{'Accept-Language':'en'}});
+  if(!r.ok) throw new Error('nominatim '+r.status);
   const j=await r.json();
-  if(!j.length) throw new Error('Could not find "'+text+'" in the U.S. or Canada. Try a fuller address or "lat, lon".');
-  return {pt:[+j[0].lon,+j[0].lat],name:j[0].display_name.split(',').slice(0,3).join(',')};
+  return j.length?{pt:[+j[0].lon,+j[0].lat],name:j[0].display_name.split(',').slice(0,3).join(',')}:null;
+}
+async function geocodePhoton(text){
+  const r=await reach('https://photon.komoot.io/api/?limit=1&lang=en&bbox=-170,14,-50,72&q='+encodeURIComponent(text),{},'place lookup');
+  if(!r.ok) throw new Error('Place lookup failed ('+r.status+'). Try again in a minute, or enter "lat, lon".');
+  const f=(await r.json()).features?.[0];
+  if(!f||!['US','CA'].includes(f.properties?.countrycode)) return null;
+  const pr=f.properties;
+  return {pt:f.geometry.coordinates,name:[pr.name,pr.city!==pr.name?pr.city:null,pr.state].filter(Boolean).join(', ')};
+}
+async function geocode(text){
+  const ll=E85.parseLatLon(text); if(ll) return {pt:ll,name:text.trim()};
+  let hit;
+  try{ hit=await geocodeNominatim(text); }
+  catch(e){ hit=await geocodePhoton(text); }   // Nominatim busy or blocked: use the second OpenStreetMap geocoder
+  if(!hit) throw new Error('Could not find "'+text+'" in the U.S. or Canada. Try a fuller address or "lat, lon".');
+  return hit;
 }
 async function route(points){
   const u='https://router.project-osrm.org/route/v1/driving/'+points.map(p=>p[0].toFixed(6)+','+p[1].toFixed(6)).join(';')+'?overview=full&geometries=geojson&steps=false';
-  const r=await fetch(u); const j=await r.json().catch(()=>({}));
+  const r=await reach(u,{},'driving directions'); const j=await r.json().catch(()=>({}));
   if(!r.ok||j.code!=='Ok'||!j.routes?.length) throw new Error('No driving route found'+(j.message?': '+j.message:'.'));
   return j.routes[0];
 }
@@ -211,7 +231,7 @@ async function stationsNearRoute(line, corridorMi, includeAll){
   const cacheKey='e85:q:'+host+':'+hash(body.toString());
   const cached=store.get(cacheKey);
   if(cached){ try{const c=JSON.parse(cached); if(Date.now()-c.t<6*3600e3) return c.s;}catch(e){} }
-  const r=await fetch('https://'+host+'/api/alt-fuel-stations/v1/nearby-route.json?api_key='+encodeURIComponent(key),{method:'POST',body});
+  const r=await reach('https://'+host+'/api/alt-fuel-stations/v1/nearby-route.json?api_key='+encodeURIComponent(key),{method:'POST',body},'E85 station (DOE)');
   if(r.status===429) throw new Error('Station API rate limit reached for this key. Wait an hour or add a free personal API key under "API key and data source".');
   if(r.status===403) throw new Error('The station API rejected the API key. Check it under "API key and data source".');
   const j=await r.json().catch(()=>null);
@@ -236,13 +256,58 @@ async function search(){
     const corridor=+$('corr').value, includeAll=$('planned').checked;
     status('Searching '+fmtMi(totalMi)+' miles of route for E85…');
     const raw=await stationsNearRoute(line,corridor,includeAll);
-    const stations=E85.analyzeStations(raw,line,corridor);
+    let stations=E85.analyzeStations(raw,line,corridor), note='';
+    if($('rtx').checked){
+      try{ stations=mergeRaceTrac(stations,await loadRaceTrac(),line,corridor); }
+      catch(e){ note='RaceTrac\'s store list could not be loaded, so only DOE stations are shown.'; }
+    }
     markDuplicates(stations);
     state={places,line,cum:E85.cumulative(line),totalMi,hours:rt.duration/3600,corridor,stations,range:+$('range').value||0};
-    selId=null; render(); status('');
-  }catch(e){ status(navigator.onLine===false?'You are offline. Connect to the internet to search for E85 stations.':(e.message||String(e)),true); }
+    selId=null; render(); status(note);
+  }catch(e){ status(e.message||String(e),true); }
   finally{ btn.disabled=false; }
 }
+/* ---------- RaceTrac's own store list (data/racetrac.json, refreshed daily) ---------- */
+let rtData=null;
+async function loadRaceTrac(){
+  if(rtData) return rtData;
+  const r=await fetch('data/racetrac.json',{cache:'no-cache'});
+  if(!r.ok) throw new Error('RaceTrac list '+r.status);
+  rtData=await r.json(); return rtData;
+}
+const isRaceTracName=n=>/race\s*(trac|way)/i.test(n||'');
+function mergeRaceTrac(doe,data,line,corridorMi){
+  const stores=data.stores, byNum=new Map(stores.map(x=>[x.n,x])), used=new Set();
+  const dist=(a,x)=>E85.haversine([a.longitude,a.latitude],[x.lon,x.lat]);
+  const nearest=(a,list)=>{let best=null,bd=Infinity;for(const x of list){const d=dist(a,x);if(d<bd){bd=d;best=x;}}return [best,bd];};
+  // 1. DOE listings that are RaceTrac/RaceWay stores: match by store number, else by distance
+  for(const st of doe){
+    if(!isRaceTracName(st.station_name)) continue;
+    const num=+((st.station_name.match(/#\s*(\d+)/)||[])[1]);
+    let x=num?byNum.get(num):null, d=x?dist(st,x):Infinity;
+    if(!x){ [x,d]=nearest(st,stores); if(d>500) x=null; }
+    if(!x){ st.rtMissing=true; continue; }
+    used.add(x.n); st.rt=x; st.rtOffsetM=d; if(!x.e85) st.rtNoE85=true;
+  }
+  // 2. RaceTrac E85 stores the DOE lists under another name (within 150 m)
+  const doePts=doe.map(s=>({lat:s.latitude,lon:s.longitude,s}));
+  const cand=[];
+  for(const x of stores){
+    if(!x.e85||used.has(x.n)) continue;
+    const [hit,d]=nearest({latitude:x.lat,longitude:x.lon},doePts);
+    if(hit&&d<150&&!hit.s.rt){ hit.s.rt=x; hit.s.rtOffsetM=d; used.add(x.n); continue; }
+    cand.push(x);
+  }
+  // 3. The rest are E85 stores the DOE doesn't list: keep those inside the corridor
+  const bb=line.reduce((b,p)=>[Math.min(b[0],p[0]),Math.min(b[1],p[1]),Math.max(b[2],p[0]),Math.max(b[3],p[1])],[180,90,-180,-90]);
+  const pad=(corridorMi+1)/60;
+  const extra=E85.analyzeStations(cand.filter(x=>x.lon>bb[0]-pad*1.5&&x.lon<bb[2]+pad*1.5&&x.lat>bb[1]-pad&&x.lat<bb[3]+pad).map(x=>({
+    id:'rt'+x.n, station_name:x.b+' #'+x.n, street_address:x.addr, city:x.city, state:x.st, zip:x.zip,
+    latitude:x.lat, longitude:x.lon, status_code:'E', access_days_time:x.h24?'24 hours daily':null,
+    station_phone:x.phone, rtOnly:true, rt:x})),line,corridorMi);
+  return doe.concat(extra).sort((a,b)=>a.routeMi-b.routeMi);
+}
+const rtDate=()=>{const t=Date.parse(rtData?.updated||'');return isNaN(t)?'':new Date(t).toLocaleDateString(undefined,{month:'short',day:'numeric'});};
 function markDuplicates(list){
   for(let i=0;i<list.length;i++) for(let j=i+1;j<list.length&&list[j].routeMi-list[i].routeMi<0.2;j++){
     const a=list[i],b=list[j];
@@ -278,13 +343,13 @@ function drawStrip(){
   o+=`<line x1="${x(0)}" x2="${x(s.totalMi)}" y1="${y}" y2="${y}" stroke="#fff" stroke-width="2" stroke-dasharray="10 10" opacity=".7"/>`;
   for(const g of s.gapInfo.gaps.filter(g=>g.tooLong)) o+=`<line x1="${x(g.fromMi)}" x2="${x(g.toMi)}" y1="${y}" y2="${y}" stroke="var(--red)" stroke-width="12"/><text x="${(x(g.fromMi)+x(g.toMi))/2}" y="${y+60}" text-anchor="middle" style="fill:var(--red);font-weight:700">${fmtMi(g.drivingMi)} mi gap</text>`;
   for(const st of s.stations){ if(st.dupe) continue; const ok=st.status_code==='E';
-    o+=`<g class="pin${st.id===selId?' sel':''}" data-id="${esc(st.id)}"><title>${esc(st.station_name)} · mile ${fmtMi(st.routeMi)}</title><line x1="${x(st.routeMi)}" x2="${x(st.routeMi)}" y1="${y-8}" y2="${y-26}" stroke="var(--ink)" stroke-width="1.5"/><circle cx="${x(st.routeMi)}" cy="${y-32}" r="7" fill="${ok?'var(--yellow)':'var(--grey)'}" stroke="var(--ink)" stroke-width="2"/></g>`; }
+    o+=`<g class="pin${String(st.id)===String(selId)?' sel':''}" data-id="${esc(st.id)}"><title>${esc(st.station_name)} · mile ${fmtMi(st.routeMi)}</title><line x1="${x(st.routeMi)}" x2="${x(st.routeMi)}" y1="${y-8}" y2="${y-26}" stroke="var(--ink)" stroke-width="1.5"/><circle cx="${x(st.routeMi)}" cy="${y-32}" r="7" fill="${ok?'var(--yellow)':'var(--grey)'}" stroke="var(--ink)" stroke-width="2"/></g>`; }
   const names=s.places.map(p=>p.name.split(',')[0]);
   o+=`<text x="${x(0)}" y="${16}" style="font-weight:700">${esc(names[0])}</text><text x="${x(s.totalMi)}" y="${16}" text-anchor="end" style="font-weight:700">${esc(names[names.length-1])}</text>`;
   strip.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img">${o}</svg>`;
 }
 const ro=new ResizeObserver(()=>drawStrip()); ro.observe(strip);
-strip.addEventListener('click',e=>{const g=e.target.closest('.pin'); if(g) select(+g.dataset.id,true);});
+strip.addEventListener('click',e=>{const g=e.target.closest('.pin'); if(g) select(g.dataset.id,true);});
 
 function initMap(){
   if(map||typeof L==='undefined') return;
@@ -301,9 +366,9 @@ function drawMap(){
   s.places.forEach((p,i)=>L.circleMarker([p.pt[1],p.pt[0]],{radius:8,color:'#00613a',fillColor:'#fff',fillOpacity:1,weight:4}).bindTooltip(i===0?'Start':i===s.places.length-1?'Destination':'Via').addTo(layers));
   for(const st of s.stations){ if(st.dupe) continue; const ok=st.status_code==='E';
     const m=L.circleMarker([st.latitude,st.longitude],{radius:8,color:'#1a1500',weight:2,fillColor:ok?'#ffd21f':'#8a958f',fillOpacity:1})
-      .bindPopup(`<div class="pop"><h4>${esc(st.station_name)}</h4><p>${esc(st.street_address)}, ${esc(st.city)}, ${esc(st.state)}</p><p>Mile ${fmtMi(st.routeMi)} · ${st.offRouteMi.toFixed(1)} mi off route</p></div>`)
+      .bindPopup(`<div class="pop"><h4>${esc(st.station_name)}</h4><p>${esc(st.street_address)}, ${esc(st.city)}, ${esc(st.state)}</p><p>Mile ${fmtMi(st.routeMi)}, ${st.offRouteMi.toFixed(1)} mi off route</p>${st.rt?.e85&&st.rt.price?`<p><b>E85 $${st.rt.price.toFixed(3)}</b> on ${esc(rtDate())}</p>`:''}</div>`)
       .on('click',()=>select(st.id,false)).addTo(layers);
-    markers.set(st.id,m); }
+    markers.set(String(st.id),m); }
   map.fitBounds(L.latLngBounds(ll),{padding:[24,24]});
 }
 
@@ -312,7 +377,8 @@ function drawList(){
   const s=state, gapsByEnd=new Map(s.gapInfo.gaps.map(g=>[g.toMi,g]));
   const items=s.stations.slice();
   if($('sort').value==='off') items.sort((a,b)=>a.offRouteMi-b.offRouteMi);
-  $('listtitle').textContent=items.length?items.length+' station'+(items.length>1?'s':'')+' within '+s.corridor+' mi':'Stations';
+  const rtOnly=items.filter(x=>x.rtOnly).length;
+  $('listtitle').textContent=items.length?items.length+' station'+(items.length>1?'s':'')+' within '+s.corridor+' mi'+(rtOnly?', '+rtOnly+' only on RaceTrac\'s list':''):'Stations';
   if(!items.length){ $('list').innerHTML='<li class="empty">No public E85 stations within '+s.corridor+' mi of this route. Try a wider detour, or a route through the Midwest, where most E85 is sold.</li>'; return; }
   const dest=s.places[s.places.length-1].pt, orig=s.places[0].pt;
   $('list').innerHTML=items.map(st=>{
@@ -325,21 +391,27 @@ function drawList(){
     if(age!==null&&age>STALE_DAYS) chips.push('<span class="chip warn">Last confirmed '+esc(st.date_last_confirmed)+'</span>');
     if(st.unverified) chips.push('<span class="chip warn">Unverified listing</span>');
     if(st.dupe) chips.push('<span class="chip warn">Likely duplicate listing</span>');
+    if(st.rt?.e85&&st.rt.price) chips.splice(1,0,'<span class="chip y">$'+st.rt.price.toFixed(3)+' on '+esc(rtDate())+'</span>');
+    if(st.rtOnly) chips.push('<span class="chip">From RaceTrac\'s store list</span>');
+    else if(st.rt?.e85) chips.push('<span class="chip">RaceTrac also lists E85</span>');
+    if(st.rtNoE85) chips.push('<span class="chip warn">RaceTrac\'s site doesn\'t list E85 here</span>');
+    if(st.rtMissing) chips.push('<span class="chip warn">Not on RaceTrac\'s current store list</span>');
+    if(st.rt&&!st.rtOnly&&st.rtOffsetM>800) chips.push('<span class="chip warn">RaceTrac\'s map puts it '+(st.rtOffsetM/E85.MI).toFixed(1)+' mi from here</span>');
     const nav='https://www.google.com/maps/dir/?api=1&origin='+orig[1]+','+orig[0]+'&destination='+dest[1]+','+dest[0]+'&waypoints='+st.latitude+','+st.longitude+'&travelmode=driving';
-    return `<li class="st${st.id===selId?' sel':''}" data-id="${esc(st.id)}">
+    return `<li class="st${String(st.id)===String(selId)?' sel':''}" data-id="${esc(st.id)}">
       ${g?`<div class="gap${g.tooLong?' bad':''}">${fmtMi(g.drivingMi)} mi of driving from ${esc(g.from==='Start'?'your start':'the previous E85 stop')}, detours included${g.tooLong?', beyond your range':''}</div>`:''}
       <div class="mile${ok&&!st.dupe?'':' off'}"><small>mile</small>${fmtMi(st.routeMi)}</div>
       <h3>${esc(st.station_name)}</h3>
       <p>${esc(st.street_address)}, ${esc(st.city)}, ${esc(st.state)} ${esc(st.zip)}<br><b style="color:var(--ink)">${st.offRouteMi.toFixed(1)} mi off route</b></p>
       <div><div class="chips">${chips.join('')}</div>
-      <p style="margin-top:6px">Hours: ${esc(st.access_days_time||'not listed')}${st.station_phone?'<br>Phone: '+esc(st.station_phone):''}${age!==null&&age<=STALE_DAYS?'<br>Confirmed by AFDC on '+esc(st.date_last_confirmed):''}</p>
-      <div class="links"><a href="${esc(nav)}" target="_blank" rel="noopener">Directions with this stop</a><a href="https://afdc.energy.gov/stations#/station/${encodeURIComponent(st.id)}" target="_blank" rel="noopener">AFDC listing</a></div></div>
+      <p style="margin-top:6px">Hours: ${esc(st.access_days_time||'not listed')}${st.station_phone?'<br>Phone: '+esc(st.station_phone):''}${age!==null&&age<=STALE_DAYS?'<br>Confirmed by AFDC on '+esc(st.date_last_confirmed):''}${st.rtOnly?'<br>Listed with E85 on racetrac.com, checked '+esc(rtDate()):''}</p>
+      <div class="links"><a href="${esc(nav)}" target="_blank" rel="noopener">Directions with this stop</a>${st.rtOnly?'':`<a href="https://afdc.energy.gov/stations#/station/${encodeURIComponent(st.id)}" target="_blank" rel="noopener">AFDC listing</a>`}${st.rt?.url?`<a href="${esc(st.rt.url)}" target="_blank" rel="noopener">RaceTrac store page</a>`:''}</div></div>
     </li>`;}).join('') + (s.gapInfo.gaps.length?(()=>{const g=s.gapInfo.gaps[s.gapInfo.gaps.length-1];return $('sort').value==='route'?`<li class="st" style="cursor:default"><div class="gap${g.tooLong?' bad':''}">${fmtMi(g.drivingMi)} mi of driving from the last E85 stop to your destination${g.tooLong?', beyond your range':''}</div></li>`:'';})():'');
 }
-$('list').addEventListener('click',e=>{ if(e.target.closest('a')) return; const li=e.target.closest('.st[data-id]'); if(li) select(+li.dataset.id,false); });
+$('list').addEventListener('click',e=>{ if(e.target.closest('a')) return; const li=e.target.closest('.st[data-id]'); if(li) select(li.dataset.id,false); });
 
 function select(id,scroll){
-  selId=id;
+  id=String(id); selId=id;
   document.querySelectorAll('.st.sel,.pin.sel').forEach(n=>n.classList.remove('sel'));
   document.querySelectorAll('[data-id="'+id+'"]').forEach(n=>n.classList.add('sel'));
   const m=markers.get(id); if(m&&map){ map.setView(m.getLatLng(),Math.max(map.getZoom(),12)); m.openPopup(); }
@@ -349,7 +421,11 @@ function select(id,scroll){
 /* ---------- events ---------- */
 $('f').addEventListener('submit',e=>{e.preventDefault();search();});
 $('sort').addEventListener('change',()=>state&&drawList());
-$('range').addEventListener('change',()=>{ if(state){ state.range=+$('range').value||0; saveInputs(); render(); } });
+// Re-check gaps as the range is typed; skip redraws when nothing changed so a click on the map isn't lost to a redraw.
+let rangeTimer=0;
+function applyRange(){ clearTimeout(rangeTimer); const r=+$('range').value||0; if(state&&r!==state.range){ state.range=r; saveInputs(); render(); } }
+$('range').addEventListener('input',()=>{ clearTimeout(rangeTimer); rangeTimer=setTimeout(applyRange,350); });
+$('range').addEventListener('change',applyRange);
 $('here').addEventListener('click',()=>{
   if(!navigator.geolocation){status('Location is not available in this browser.',true);return;}
   status('Getting your location…');
