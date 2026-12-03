@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>E85 Route Finder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* VOICE everyday travel tool
+   IDEA an interstate guide sign plus a strip map: route miles like exit numbers, E85 in flex-fuel yellow
+   PICTURE the live strip map of the route with every E85 stop and every too-long gap, then the real map
+   COLOUR sign green ground for the header, white/near-black page, flex-fuel yellow accent, red for gaps
+   TYPE Overpass (highway-sign lettering) for everything
+   LAYOUT green form band on top; strip map full width; map left (sticky) beside the station list; phones stack */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1512);--ink:light-dark(#101a14,#e9f0ec);--mute:light-dark(#55625a,#9fb0a6);--line:light-dark(#d7ded9,#2a3530);--panel:light-dark(#f3f6f4,#16201b);--sign:#00613a;--sign-ink:#ffffff;--yellow:#ffd21f;--yellow-ink:#1a1500;--red:light-dark(#c8102e,#ff5a6e);--grey:light-dark(#8a958f,#6c7a72)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(20px,3vw,36px);padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1320px;margin:0 auto}
+header.band{background:var(--sign);color:var(--sign-ink);border-bottom:6px solid var(--yellow)}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;font-weight:800;margin:0 0 4px}
+h1 b{display:inline-block;background:var(--yellow);color:var(--yellow-ink);padding:0 .18em;border-radius:6px;margin-right:.12em}
+.sub{margin:0 0 18px;opacity:.88;max-width:62ch}
+form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:12px;align-items:end}
+label{display:block;font-size:14px;font-weight:600;margin-bottom:4px}
+input,select{font:inherit;font-size:16px;width:100%;padding:10px 12px;border-radius:8px;border:2px solid rgba(255,255,255,.55);background:#fff;color:#101a14;min-height:46px}
+input:focus,select:focus,button:focus-visible,a:focus-visible{outline:3px solid var(--yellow);outline-offset:2px}
+.row2{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:12px 20px;align-items:end}
+.row2>div{width:150px}
+.chk{display:flex;gap:8px;align-items:center;font-weight:400;font-size:15px;margin:0;min-height:46px}
+.chk input{width:20px;height:20px;min-height:0}
+button{font:inherit;font-weight:800;cursor:pointer;border:0;border-radius:8px;min-height:46px;padding:0 22px}
+.go{background:var(--yellow);color:var(--yellow-ink);font-size:18px}
+.go:hover{filter:brightness(1.06)}.go:disabled{opacity:.6;cursor:progress}
+.ghost{background:transparent;color:inherit;border:2px solid currentColor;padding:0 12px;min-height:40px;font-weight:600;font-size:14px}
+.field{position:relative}
+.loc{position:absolute;right:6px;bottom:6px;min-height:34px;padding:0 10px;font-size:13px;background:var(--sign);color:#fff}
+details.cfg{margin-top:14px;font-size:14px}
+details.cfg summary{cursor:pointer;font-weight:600}
+details.cfg .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px;margin-top:10px}
+details.cfg a{color:#fff}
+#status{min-height:24px;margin-top:12px;font-weight:600}
+#status.err{background:#fff;color:#a00018;padding:8px 12px;border-radius:8px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:12px 28px;margin-bottom:18px}
+.fig-n{font-size:clamp(28px,3.4vw,40px);font-weight:800;line-height:1.05;font-variant-numeric:tabular-nums}
+.fig-l{font-size:14px;color:var(--mute)}
+.fig-n.bad{color:var(--red)}
+h2{font-size:22px;line-height:1.2;margin:0 0 10px;letter-spacing:-.01em}
+#strip{position:relative;height:150px}
+#strip svg{position:absolute;inset:0;width:100%;height:100%}
+#strip text{font:13px Overpass,system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.pin{cursor:pointer}.pin:hover circle,.pin.sel circle{stroke-width:4}
+.cols{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:24px;align-items:start}
+#map{height:min(72vh,720px);border-radius:10px;border:1px solid var(--line);position:sticky;top:12px;background:var(--panel)}
+.listhead{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:baseline}
+.listhead select{width:auto;border-color:var(--line);min-height:40px;padding:6px 10px}
+ol#list{list-style:none;margin:0;padding:0}
+.st{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;padding:14px 0;border-top:1px solid var(--line);cursor:pointer}
+.st.sel{background:color-mix(in srgb,var(--yellow) 16%,transparent);outline:2px solid var(--yellow);border-radius:8px;padding-inline:8px}
+.mile{grid-row:span 3;background:var(--sign);color:#fff;border-radius:6px;text-align:center;padding:6px 8px;min-width:68px;font-weight:800;line-height:1.1;height:max-content}
+.mile small{display:block;font-size:12px;font-weight:600;opacity:.85}
+.mile.off{background:var(--grey)}
+.st h3{margin:0;font-size:17px;line-height:1.25}
+.st p{margin:0;font-size:15px;color:var(--mute)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chip{font-size:13px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--panel);border:1px solid var(--line);white-space:nowrap}
+.chip.y{background:var(--yellow);color:var(--yellow-ink);border-color:transparent}
+.chip.warn{color:var(--red);border-color:var(--red);background:transparent}
+.links{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;font-weight:600;margin-top:6px}
+.links a{color:light-dark(#00613a,#7fdcae)}
+.gap{grid-column:1/-1;font-size:14px;color:var(--mute);padding:6px 0 0}
+.gap.bad{color:var(--red);font-weight:600}
+.empty{padding:24px 0;color:var(--mute)}
+footer{font-size:14px;color:var(--mute);border-top:1px solid var(--line)}
+footer p{max-width:80ch;margin:.4em 0}
+:root[data-theme=dark] .osm{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .osm{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}}
+.leaflet-container{font:14px Overpass,system-ui,sans-serif}
+.pop h4{margin:0 0 2px;font-size:15px}.pop p{margin:0}
+@media(max-width:900px){form{grid-template-columns:minmax(0,1fr)}.cols{grid-template-columns:minmax(0,1fr)}#map{position:relative;top:0;height:56vh}}
+@media(max-width:600px){.sub{display:none}#strip{height:170px}.row2>div{width:calc(50% - 10px)}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<header class="band">
+ <div class="wrap">
+  <h1><b>E85</b> Route Finder</h1>
+  <p class="sub">Every public E85 pump along your drive, from the U.S. Department of Energy station database, measured against your actual road route.</p>
+  <form id="f" autocomplete="on">
+   <div class="field"><label for="from">From</label><input id="from" required placeholder="City, address or lat, lon"><button type="button" class="loc" id="here" title="Use my current location">My location</button></div>
+   <div><label for="via">Via (optional)</label><input id="via" placeholder="Stop along the way"></div>
+   <div><label for="to">To</label><input id="to" required placeholder="City, address or lat, lon"></div>
+   <button class="go" id="go" type="submit">Find E85</button>
+   <div class="row2">
+    <div><label for="corr">Max detour off route</label><select id="corr"><option value="0.5">0.5 mi</option><option value="1">1 mi</option><option value="2" selected>2 mi</option><option value="3">3 mi</option><option value="5">5 mi</option></select></div>
+    <div><label for="range">Range on E85 (mi)</label><input id="range" type="number" min="0" step="10" value="250" inputmode="numeric"></div>
+    <label class="chk"><input type="checkbox" id="planned"> Also show planned and temporarily closed stations</label>
+   </div>
+  </form>
+  <details class="cfg"><summary>API key and data source</summary>
+   <div class="grid">
+    <div><label for="key">NLR developer API key</label><input id="key" placeholder="DEMO_KEY"></div>
+    <div><label for="host">Station API host</label><input id="host" value="developer.nlr.gov"></div>
+   </div>
+   <p>The shared <code>DEMO_KEY</code> allows about 10 searches an hour. A free personal key (1,000 an hour) takes a minute at <a href="https://developer.nlr.gov/signup/">developer.nlr.gov/signup</a>. Keys are kept only in this browser.</p>
+  </details>
+  <div id="status" role="status" aria-live="polite"></div>
+ </div>
+</header>
+
+<main>
+ <section class="band"><div class="wrap">
+  <div class="figs" id="figs"></div>
+  <h2 id="striptitle">Route strip map</h2>
+  <div id="strip" aria-label="Strip map of E85 stations along the route"></div>
+ </div></section>
+ <section class="band" style="padding-top:0"><div class="wrap cols">
+  <div id="map" role="region" aria-label="Map"></div>
+  <div>
+   <div class="listhead"><h2 id="listtitle">Stations in route order</h2>
+    <select id="sort" aria-label="Sort stations"><option value="route">Route order</option><option value="off">Closest to route</option></select></div>
+   <ol id="list"><li class="empty">Enter a start and destination to see E85 stations.</li></ol>
+  </div>
+ </div></section>
+</main>
+
+<footer class="band"><div class="wrap">
+ <p>Station data: Alternative Fuels Data Center, U.S. Department of Energy (via the National Laboratory of the Rockies, formerly NREL), updated daily and checked by phone on a regular cycle. Routing: OSRM on OpenStreetMap data. Places: Nominatim. Map tiles: OpenStreetMap contributors.</p>
+ <p>Detour figures are the straight-line distance from the station to the nearest point of your route; actual road distance to reach it can be longer. Stations confirmed more than a year ago are flagged. Pumps can be out of service, so call ahead on tight stretches.</p>
+</div></footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="e85-core.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtMi = m => m >= 100 ? Math.round(m).toLocaleString() : m.toFixed(1);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}}, set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const STALE_DAYS = 365;
+let state = null, selId = null, map = null, layers = null;
+
+function status(msg, err){ const s=$('status'); s.textContent=msg||''; s.className=err?'err':''; }
+
+/* ---------- inputs persisted per browser ---------- */
+const FIELDS=['from','via','to','corr','range','key','host'];
+FIELDS.forEach(id=>{const v=store.get('e85:'+id); if(v!==null) $(id).value=v;});
+if(store.get('e85:planned')==='1') $('planned').checked=true;
+if(!$('from').value && !$('to').value){ $('from').value='Des Moines, IA'; $('to').value='Chicago, IL'; }
+if(!$('host').value.trim() || /nrel\.gov/.test($('host').value)) $('host').value='developer.nlr.gov';
+function saveInputs(){ FIELDS.forEach(id=>store.set('e85:'+id,$(id).value)); store.set('e85:planned',$('planned').checked?'1':'0'); }
+
+/* ---------- network ---------- */
+let lastGeocode=0;
+async function geocode(text){
+  const ll=E85.parseLatLon(text); if(ll) return {pt:ll,name:text.trim()};
+  const wait=1100-(Date.now()-lastGeocode); if(wait>0) await sleep(wait);   // Nominatim: max 1 request/second
+  lastGeocode=Date.now();
+  const u='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=us,ca&q='+encodeURIComponent(text);
+  const r=await fetch(u,{headers:{'Accept-Language':'en'}});
+  if(!r.ok) throw new Error('Place lookup failed ('+r.status+').');
+  const j=await r.json();
+  if(!j.length) throw new Error('Could not find "'+text+'" in the U.S. or Canada. Try a fuller address or "lat, lon".');
+  return {pt:[+j[0].lon,+j[0].lat],name:j[0].display_name.split(',').slice(0,3).join(',')};
+}
+async function route(points){
+  const u='https://router.project-osrm.org/route/v1/driving/'+points.map(p=>p[0].toFixed(6)+','+p[1].toFixed(6)).join(';')+'?overview=full&geometries=geojson&steps=false';
+  const r=await fetch(u); const j=await r.json().catch(()=>({}));
+  if(!r.ok||j.code!=='Ok'||!j.routes?.length) throw new Error('No driving route found'+(j.message?': '+j.message:'.'));
+  return j.routes[0];
+}
+async function stationsNearRoute(line, corridorMi, includeAll){
+  const {line:simple,tolM}=E85.simplifyToLimit(line,800);
+  // widen the query by the simplification error, then filter exactly against the full route
+  const dist=Math.min(25,Math.ceil((corridorMi+tolM/E85.MI)*100)/100+0.05);
+  const key=$('key').value.trim()||'DEMO_KEY', host=$('host').value.trim().replace(/^https?:\/\//,'').replace(/\/.*$/,'');
+  const body=new URLSearchParams({route:E85.toWKT(simple),fuel_type:'E85',distance:String(dist),status:includeAll?'all':'E',access:'public'});
+  const cacheKey='e85:q:'+host+':'+hash(body.toString());
+  const cached=store.get(cacheKey);
+  if(cached){ try{const c=JSON.parse(cached); if(Date.now()-c.t<6*3600e3) return c.s;}catch(e){} }
+  const r=await fetch('https://'+host+'/api/alt-fuel-stations/v1/nearby-route.json?api_key='+encodeURIComponent(key),{method:'POST',body});
+  if(r.status===429) throw new Error('Station API rate limit reached for this key. Wait an hour or add a free personal API key under "API key and data source".');
+  if(r.status===403) throw new Error('The station API rejected the API key. Check it under "API key and data source".');
+  const j=await r.json().catch(()=>null);
+  if(!r.ok||!j||!Array.isArray(j.fuel_stations)) throw new Error('Station API error ('+r.status+')'+(j?.errors?': '+[].concat(j.errors).join(' '):'.'));
+  store.set(cacheKey,JSON.stringify({t:Date.now(),s:j.fuel_stations}));
+  return j.fuel_stations;
+}
+function hash(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(36);}
+
+/* ---------- search ---------- */
+async function search(){
+  saveInputs();
+  const btn=$('go'); btn.disabled=true;
+  try{
+    const texts=[$('from').value,$('via').value,$('to').value].map(s=>s.trim()).filter(Boolean);
+    if(texts.length<2) throw new Error('Enter both a start and a destination.');
+    const places=[];
+    for(const [i,t] of texts.entries()){ status('Finding '+t+'…'); places.push(await geocode(t)); }
+    status('Planning the driving route…');
+    const rt=await route(places.map(p=>p.pt));
+    const line=rt.geometry.coordinates, totalMi=rt.distance/E85.MI;
+    const corridor=+$('corr').value, includeAll=$('planned').checked;
+    status('Searching '+fmtMi(totalMi)+' miles of route for E85…');
+    const raw=await stationsNearRoute(line,corridor,includeAll);
+    const stations=E85.analyzeStations(raw,line,corridor);
+    markDuplicates(stations);
+    state={places,line,cum:E85.cumulative(line),totalMi,hours:rt.duration/3600,corridor,stations,range:+$('range').value||0};
+    selId=null; render(); status('');
+  }catch(e){ status(e.message||String(e),true); }
+  finally{ btn.disabled=false; }
+}
+function markDuplicates(list){
+  for(let i=0;i<list.length;i++) for(let j=i+1;j<list.length&&list[j].routeMi-list[i].routeMi<0.2;j++){
+    const a=list[i],b=list[j];
+    if(E85.haversine([a.longitude,a.latitude],[b.longitude,b.latitude])<60){ (Date.parse(a.date_last_confirmed||0)>=Date.parse(b.date_last_confirmed||0)?b:a).dupe=true; }
+  }
+}
+
+/* ---------- rendering ---------- */
+function render(){
+  if(!state) return;
+  const s=state, gaps=E85.findGaps(s.stations.filter(x=>!x.dupe),s.totalMi,s.range);
+  s.gapInfo=gaps;
+  const bad=gaps.gaps.filter(g=>g.tooLong);
+  const open=s.stations.filter(x=>x.status_code==='E'&&!x.dupe).length;
+  $('figs').innerHTML=[
+    [fmtMi(s.totalMi)+' mi', Math.floor(s.hours)+' h '+Math.round(s.hours%1*60)+' min driving'],
+    [open, 'open E85 stations within '+s.corridor+' mi'],
+    [fmtMi(gaps.longest.drivingMi)+' mi', 'longest stretch without E85', s.range&&gaps.longest.tooLong],
+    [bad.length?bad.length+' too long':'Covered', s.range?'stretches over your '+s.range+' mi range':'set a range to check gaps', bad.length>0]
+  ].map(([n,l,b])=>'<div><div class="fig-n'+(b?' bad':'')+'">'+esc(n)+'</div><div class="fig-l">'+esc(l)+'</div></div>').join('');
+  $('striptitle').textContent=!s.range?'Route strip map':bad.length?bad.length+(bad.length>1?' stretches of this route run':' stretch of this route runs')+' past your '+s.range+' mi E85 range':'You can reach E85 within your '+s.range+' mi range the whole way';
+  drawStrip(); drawMap(); drawList();
+}
+
+const strip=$('strip');
+function drawStrip(){
+  const s=state; if(!s){strip.innerHTML='';return;}
+  const W=strip.clientWidth,H=strip.clientHeight,ml=8,mr=8,y=H*0.5,x=m=>ml+(W-ml-mr)*m/s.totalMi;
+  const step=[10,25,50,100,250,500].find(v=>s.totalMi/v<=(W<520?5:9))||1000;
+  let o='';
+  for(let m=0;m<=s.totalMi;m+=step){ o+=`<line x1="${x(m)}" x2="${x(m)}" y1="${y+16}" y2="${y+24}" stroke="var(--mute)"/><text x="${x(m)}" y="${y+40}" text-anchor="${m===0?'start':'middle'}">${m} mi</text>`; }
+  o+=`<line x1="${x(0)}" x2="${x(s.totalMi)}" y1="${y}" y2="${y}" stroke="var(--sign)" stroke-width="12" stroke-linecap="round"/>`;
+  o+=`<line x1="${x(0)}" x2="${x(s.totalMi)}" y1="${y}" y2="${y}" stroke="#fff" stroke-width="2" stroke-dasharray="10 10" opacity=".7"/>`;
+  for(const g of s.gapInfo.gaps.filter(g=>g.tooLong)) o+=`<line x1="${x(g.fromMi)}" x2="${x(g.toMi)}" y1="${y}" y2="${y}" stroke="var(--red)" stroke-width="12"/><text x="${(x(g.fromMi)+x(g.toMi))/2}" y="${y+60}" text-anchor="middle" style="fill:var(--red);font-weight:700">${fmtMi(g.drivingMi)} mi gap</text>`;
+  for(const st of s.stations){ if(st.dupe) continue; const ok=st.status_code==='E';
+    o+=`<g class="pin${st.id===selId?' sel':''}" data-id="${esc(st.id)}"><title>${esc(st.station_name)} · mile ${fmtMi(st.routeMi)}</title><line x1="${x(st.routeMi)}" x2="${x(st.routeMi)}" y1="${y-8}" y2="${y-26}" stroke="var(--ink)" stroke-width="1.5"/><circle cx="${x(st.routeMi)}" cy="${y-32}" r="7" fill="${ok?'var(--yellow)':'var(--grey)'}" stroke="var(--ink)" stroke-width="2"/></g>`; }
+  const names=s.places.map(p=>p.name.split(',')[0]);
+  o+=`<text x="${x(0)}" y="${16}" style="font-weight:700">${esc(names[0])}</text><text x="${x(s.totalMi)}" y="${16}" text-anchor="end" style="font-weight:700">${esc(names[names.length-1])}</text>`;
+  strip.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img">${o}</svg>`;
+}
+const ro=new ResizeObserver(()=>drawStrip()); ro.observe(strip);
+strip.addEventListener('click',e=>{const g=e.target.closest('.pin'); if(g) select(+g.dataset.id,true);});
+
+function initMap(){
+  if(map||typeof L==='undefined') return;
+  map=L.map('map',{scrollWheelZoom:false}).setView([39.8,-96],4);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,className:'osm',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
+  layers=L.layerGroup().addTo(map);
+}
+const markers=new Map();
+function drawMap(){
+  initMap(); if(!map) return; layers.clearLayers(); markers.clear();
+  const s=state, ll=s.line.map(p=>[p[1],p[0]]);
+  L.polyline(ll,{color:'#00613a',weight:6,opacity:.85}).addTo(layers);
+  for(const g of s.gapInfo.gaps.filter(g=>g.tooLong)) L.polyline(E85.sliceLine(s.line,s.cum,g.fromMi*E85.MI,g.toMi*E85.MI).map(p=>[p[1],p[0]]),{color:'#c8102e',weight:7}).addTo(layers);
+  s.places.forEach((p,i)=>L.circleMarker([p.pt[1],p.pt[0]],{radius:8,color:'#00613a',fillColor:'#fff',fillOpacity:1,weight:4}).bindTooltip(i===0?'Start':i===s.places.length-1?'Destination':'Via').addTo(layers));
+  for(const st of s.stations){ if(st.dupe) continue; const ok=st.status_code==='E';
+    const m=L.circleMarker([st.latitude,st.longitude],{radius:8,color:'#1a1500',weight:2,fillColor:ok?'#ffd21f':'#8a958f',fillOpacity:1})
+      .bindPopup(`<div class="pop"><h4>${esc(st.station_name)}</h4><p>${esc(st.street_address)}, ${esc(st.city)}, ${esc(st.state)}</p><p>Mile ${fmtMi(st.routeMi)} · ${st.offRouteMi.toFixed(1)} mi off route</p></div>`)
+      .on('click',()=>select(st.id,false)).addTo(layers);
+    markers.set(st.id,m); }
+  map.fitBounds(L.latLngBounds(ll),{padding:[24,24]});
+}
+
+const STATUS={E:'Open',P:'Planned',T:'Temporarily unavailable'};
+function drawList(){
+  const s=state, gapsByEnd=new Map(s.gapInfo.gaps.map(g=>[g.toMi,g]));
+  const items=s.stations.slice();
+  if($('sort').value==='off') items.sort((a,b)=>a.offRouteMi-b.offRouteMi);
+  $('listtitle').textContent=items.length?items.length+' station'+(items.length>1?'s':'')+' within '+s.corridor+' mi':'Stations';
+  if(!items.length){ $('list').innerHTML='<li class="empty">No public E85 stations within '+s.corridor+' mi of this route. Try a wider detour, or a route through the Midwest, where most E85 is sold.</li>'; return; }
+  const dest=s.places[s.places.length-1].pt, orig=s.places[0].pt;
+  $('list').innerHTML=items.map(st=>{
+    const ok=st.status_code==='E', age=E85.daysSince(st.date_last_confirmed);
+    const g=$('sort').value==='route'&&ok&&!st.dupe?gapsByEnd.get(st.routeMi):null;
+    const blends=(st.e85_other_ethanol_blends||[]);
+    const chips=['<span class="chip y">E85</span>'].concat(blends.map(b=>'<span class="chip">'+esc(b)+'</span>'));
+    if(st.e85_blender_pump) chips.push('<span class="chip">Blender pump</span>');
+    if(!ok) chips.push('<span class="chip warn">'+esc(STATUS[st.status_code]||st.status_code)+(st.expected_date?' · expected '+esc(st.expected_date):'')+'</span>');
+    if(age!==null&&age>STALE_DAYS) chips.push('<span class="chip warn">Last confirmed '+esc(st.date_last_confirmed)+'</span>');
+    if(st.unverified) chips.push('<span class="chip warn">Unverified listing</span>');
+    if(st.dupe) chips.push('<span class="chip warn">Likely duplicate listing</span>');
+    const nav='https://www.google.com/maps/dir/?api=1&origin='+orig[1]+','+orig[0]+'&destination='+dest[1]+','+dest[0]+'&waypoints='+st.latitude+','+st.longitude+'&travelmode=driving';
+    return `<li class="st${st.id===selId?' sel':''}" data-id="${esc(st.id)}">
+      ${g?`<div class="gap${g.tooLong?' bad':''}">${fmtMi(g.drivingMi)} mi of driving from ${esc(g.from==='Start'?'your start':'the previous E85 stop')}, detours included${g.tooLong?', beyond your range':''}</div>`:''}
+      <div class="mile${ok&&!st.dupe?'':' off'}"><small>mile</small>${fmtMi(st.routeMi)}</div>
+      <h3>${esc(st.station_name)}</h3>
+      <p>${esc(st.street_address)}, ${esc(st.city)}, ${esc(st.state)} ${esc(st.zip)}<br><b style="color:var(--ink)">${st.offRouteMi.toFixed(1)} mi off route</b></p>
+      <div><div class="chips">${chips.join('')}</div>
+      <p style="margin-top:6px">Hours: ${esc(st.access_days_time||'not listed')}${st.station_phone?'<br>Phone: '+esc(st.station_phone):''}${age!==null&&age<=STALE_DAYS?'<br>Confirmed by AFDC on '+esc(st.date_last_confirmed):''}</p>
+      <div class="links"><a href="${esc(nav)}" target="_blank" rel="noopener">Directions with this stop</a><a href="https://afdc.energy.gov/stations#/station/${encodeURIComponent(st.id)}" target="_blank" rel="noopener">AFDC listing</a></div></div>
+    </li>`;}).join('') + (s.gapInfo.gaps.length?(()=>{const g=s.gapInfo.gaps[s.gapInfo.gaps.length-1];return $('sort').value==='route'?`<li class="st" style="cursor:default"><div class="gap${g.tooLong?' bad':''}">${fmtMi(g.drivingMi)} mi of driving from the last E85 stop to your destination${g.tooLong?', beyond your range':''}</div></li>`:'';})():'');
+}
+$('list').addEventListener('click',e=>{ if(e.target.closest('a')) return; const li=e.target.closest('.st[data-id]'); if(li) select(+li.dataset.id,false); });
+
+function select(id,scroll){
+  selId=id;
+  document.querySelectorAll('.st.sel,.pin.sel').forEach(n=>n.classList.remove('sel'));
+  document.querySelectorAll('[data-id="'+id+'"]').forEach(n=>n.classList.add('sel'));
+  const m=markers.get(id); if(m&&map){ map.setView(m.getLatLng(),Math.max(map.getZoom(),12)); m.openPopup(); }
+  if(scroll){ const li=document.querySelector('#list [data-id="'+id+'"]'); li&&li.scrollIntoView({block:'nearest',behavior:'smooth'}); }
+}
+
+/* ---------- events ---------- */
+$('f').addEventListener('submit',e=>{e.preventDefault();search();});
+$('sort').addEventListener('change',()=>state&&drawList());
+$('range').addEventListener('change',()=>{ if(state){ state.range=+$('range').value||0; saveInputs(); render(); } });
+$('here').addEventListener('click',()=>{
+  if(!navigator.geolocation){status('Location is not available in this browser.',true);return;}
+  status('Getting your location…');
+  navigator.geolocation.getCurrentPosition(p=>{$('from').value=p.coords.latitude.toFixed(5)+', '+p.coords.longitude.toFixed(5);status('');},()=>status('Location permission was denied.',true),{enableHighAccuracy:true,timeout:15000});
+});
+initMap();
+search();
+}
+</script>
+</body>
+</html>
